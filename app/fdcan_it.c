@@ -278,7 +278,12 @@ YawTel_TypeDef yaw_tel = {0};
  *   1 = 小电脑在线时由它给速度（radar.c 的包格式不变：x/y/z 三个 float 就是 vx/vy/wz，
  *       数值与遥控器输入板子的量程一致，±CHASSIS_INPUT_MAX）；
  *       小电脑超过 NUC_CMD_TIMEOUT_MS 没有新数据 → 自动回落到遥控器摇杆；
- *   0 = 只用遥控器。 */
+ *   0 = 只用遥控器。
+ *
+ * 底盘“能不能动”的判定（和上面“用谁的速度”是两件事）：
+ *   遥控器在线（SBUS 无 failsafe 且 100ms 内有帧）或 小电脑在线 → 允许运动；
+ *   两者都掉线 → 0 速度 + stop_flag，立刻停。
+ *   （以前是遥控器掉线就停，只接小电脑时底盘不动；现在改成“或”的关系。） */
 #define CHASSIS_CMD_FROM_NUC   1
 #define NUC_CMD_TIMEOUT_MS     200u
 
@@ -1305,11 +1310,22 @@ void App_SBUS_Chassis(void *argument)
 		float ch3_axis      = SBUS_Axis(CH[3]);
 		uint8_t yaw_hold_on = 0u;   // 本周期是否开 yaw 锁头环（旋转时强制关掉）
 		uint8_t nuc_online  = 0u;   // 小电脑本周期是否在线（它给 wz，同样不锁头）
+		uint8_t sbus_online = 0u;   // 遥控器本周期是否在线（无 failsafe 标志且 100ms 内有帧）
 
 		/* CH5 → PC14/PE9：>+25% 两路高（PC14=1）；<-25% PC14 低、PE9 高；中位/丢信号都低 */
 		CH5_UpdateOutputs();
 
-		if (sbus_failsafe_status != 0u || (HAL_GetTick() - sbus_last_tick) > 100u)
+		/* ---- “谁在线”：遥控器 / 小电脑 任一在线就能动，两个都掉线才停 ----
+		 * 遥控器：SBUS 帧不带 failsafe/lost 标志，且 100ms 内收到过帧；
+		 * 小电脑：radar_stamp_ms 在 NUC_CMD_TIMEOUT_MS 内更新过。 */
+		sbus_online = ((sbus_failsafe_status == 0u) &&
+		               ((HAL_GetTick() - sbus_last_tick) <= 100u)) ? 1u : 0u;
+#if CHASSIS_CMD_FROM_NUC
+		nuc_online = ((radar_stamp_ms != 0u) &&
+		              ((HAL_GetTick() - radar_stamp_ms) < NUC_CMD_TIMEOUT_MS)) ? 1u : 0u;
+#endif
+
+		if ((sbus_online == 0u) && (nuc_online == 0u))
 		{
 			sbus_chassis.input_world_velocity.Vx = 0.0f;
 			sbus_chassis.input_world_velocity.Vy = 0.0f;
@@ -1322,10 +1338,7 @@ void App_SBUS_Chassis(void *argument)
 		{
 #if CHASSIS_CMD_FROM_NUC
 			/* 小电脑在线 → 用它给的 vx/vy/wz（radar.c 那 30 字节包里的 x/y/z 三个 float，
-			 * 格式完全不变）；掉线则回落到遥控器摇杆。遥控器仍作为失联急停的兜底。 */
-			nuc_online = ((radar_stamp_ms != 0u) &&
-			              ((HAL_GetTick() - radar_stamp_ms) < NUC_CMD_TIMEOUT_MS)) ? 1u : 0u;
-
+			 * 格式完全不变）。两边都在线时小电脑优先；遥控器不在线也照走。 */
 			if (nuc_online != 0u)
 			{
 				sbus_chassis.input_world_velocity.Vx = NUC_Clamp(radar.x);
@@ -1336,6 +1349,7 @@ void App_SBUS_Chassis(void *argument)
 			else
 #endif
 			{
+				/* 只有遥控器在线：用摇杆（CH[0]/CH[1] 平移，CH[3] 顺逆旋转） */
 				sbus_chassis.input_world_velocity.Vx = SBUS_Axis(CH[0]);
 				sbus_chassis.input_world_velocity.Vy = SBUS_Axis(CH[1]);
 				/* 旋转用 CH[3]（顺逆旋转杆），保持原有手感 */
@@ -1447,9 +1461,15 @@ void App_SBUS_Chassis(void *argument)
 #else
 		Chassis_Control(&sbus_chassis, mid_speed, 0);
 #endif
-		/* 快慢档：遥控器 CH[8] 两段开关（200=慢档 / 1800=快档），带滞回 */
-		if (CH[8] > (1000u + GEAR_HYST))      { s_gear_fast = 1u; }
-		else if (CH[8] < (1000u - GEAR_HYST)) { s_gear_fast = 0u; }
+		/* 快慢档：遥控器 CH[8] 两段开关（200=慢档 / 1800=快档），带滞回。
+		 * 遥控器不在线时不更新：此时 CH[] 是 0 或上一帧的残值，拿它判档位没有意义，
+		 * 而且 CH[8]=0 会被判成慢档，让"只连小电脑"的底盘悄悄只剩一半速度。
+		 * 掉线期间保持最后一次（上电默认 = 快档）。 */
+		if (sbus_online != 0u)
+		{
+			if (CH[8] > (1000u + GEAR_HYST))      { s_gear_fast = 1u; }
+			else if (CH[8] < (1000u - GEAR_HYST)) { s_gear_fast = 0u; }
+		}
 
 		float wheel_scale = (s_gear_fast != 0u) ? GEAR_FAST_SCALE : GEAR_SLOW_SCALE;
 
