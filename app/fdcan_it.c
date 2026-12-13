@@ -1005,16 +1005,17 @@ void Arm3508_SetZero(uint8_t idx)
 }
 
 /* ---- CAN3 六路 3508（C620）角度：三组两档开关控制（边沿触发）----
- *   CH[8]  → ID 5、6：低位 = 0°，高位 = -70°
- *   CH[7]  → ID 1、2：低位 = 0°，高位 = +400° / -400°
- *   CH[11] → ID 3、4：低位 = 0°，高位 = +400° / -400°
- * 阈值 800/1200（中间区保持，带滞回）；方向/角度不对就改下面的数 */
+ *   CH[8] → ID 5、6：低位 = 0°，高位 = -85° / -72°   （遥控第 9 路）
+ *   CH[7] → ID 1、2：低位 = 0°，高位 = +300° / -300° （遥控第 8 路）
+ *   CH[9] → ID 3、4：低位 = 0°，高位 = +300° / -300° （遥控第 10 路，已与宇树选位对调）
+ * 阈值 800/1200（中间区保持，带滞回）；方向/角度不对就改下面的数
+ * 注：SBUS 下标从 0 开始，遥控器上标的"第 N 路" = 代码里的 CH[N-1]。 */
 #define ARM_POS_5_HIGH       (-85.0f)    // CH[8] 高位 → ID 5
 #define ARM_POS_6_HIGH       (-72.0f)    // CH[8] 高位 → ID 6（和 5 分开，可单独改）
-#define ARM_POS_1_HIGH        250.0f
-#define ARM_POS_2_HIGH       (-250.0f)
-#define ARM_POS_3_HIGH        250.0f
-#define ARM_POS_4_HIGH       (-250.0f)
+#define ARM_POS_1_HIGH        300.0f
+#define ARM_POS_2_HIGH       (-300.0f)
+#define ARM_POS_3_HIGH        300.0f
+#define ARM_POS_4_HIGH       (-300.0f)
 
 /**
  * @brief 两档开关 → 边沿触发（低位/高位切换时返回 1，其余返回 0）
@@ -1050,7 +1051,7 @@ static uint8_t ARM_SwitchEdge(uint16_t ch, uint8_t *last_state)
 
 /**
  * @brief CAN3 六路 3508 角度环任务（10ms，与 R2_Code 的控制周期一致）
- * @note  正常模式：上电锁住各自位置不动，之后由 CH[7]/CH[8]/CH[11] 两档动作；
+ * @note  正常模式：上电锁住各自位置不动，之后由 CH[7]/CH[8]/CH[9] 两档动作；
  *        ARM3508_TEST_MODE=1 时改为自动慢速来回自检（逻辑封装在 Arm3508_TestSweep）
  */
 void App_Arm3508(void *argument)
@@ -1089,13 +1090,13 @@ void App_Arm3508(void *argument)
 			}
 		}
 
-		/* CH[11] 两档 → ID 3、4（同样到 400°） */
+		/* CH[9]（遥控第 10 路，已与宇树选位对调）两档 → ID 3、4 */
 		{
-			static uint8_t s_st11 = 0xFFu;
-			if (ARM_SwitchEdge(CH[11], &s_st11) != 0u)
+			static uint8_t s_st9 = 0xFFu;
+			if (ARM_SwitchEdge(CH[9], &s_st9) != 0u)
 			{
-				Arm3508_TrapezoidMoveDeg(2, (s_st11 != 0u) ? 0.0f : ARM_POS_3_HIGH);   // ID 3
-				Arm3508_TrapezoidMoveDeg(3, (s_st11 != 0u) ? 0.0f : ARM_POS_4_HIGH);   // ID 4
+				Arm3508_TrapezoidMoveDeg(2, (s_st9 != 0u) ? 0.0f : ARM_POS_3_HIGH);   // ID 3
+				Arm3508_TrapezoidMoveDeg(3, (s_st9 != 0u) ? 0.0f : ARM_POS_4_HIGH);   // ID 4
 			}
 		}
 
@@ -1513,16 +1514,20 @@ void App_SBUS_Chassis(void *argument)
 #define UNITREE_JOINT_KD       0.06f       // 速度阻尼默认值（0~25.6）
 #define UNITREE_ZERO_AT_BOOT   1           // 1=上电把当前位置软件归零（0 = 用电机内部绝对零位）
 
-/* ---- 遥控器 CH[9] 选位（两档开关）----
- *   低位(≈200) → 位置 A：ID 0 = 0 点，ID 1 = 0 点
- *   高位(≈1800) → 位置 B：ID 0 = +1.0 rad，ID 1 = -1.0 rad
- * 实现是"边沿触发"：只在开关状态变化时下发一次目标（不会每拍覆盖）。
- * 方向接反了就交换 A/B 两组数值即可。 */
-#define UNITREE_SEL_CH         CH[9]
+/* ---- 遥控器 CH[11]（第 12 路，已与机械臂第 3 组对调）三档选位 ----
+ *   低位(≈200)    → 位置 A：ID 0 = 0 点，ID 1 = 0 点
+ *   中间区(≈1000) → 位置 B：ID 0 = +1.0 rad，ID 1 = -0.88 rad
+ *   高位(≈1800)   → 位置 C：ID 0 = +1.78 rad，ID 1 = -1.76 rad（当前宏值，改完要重编译）
+ * 阈值：<800 = 低位 A，800~1200 = 中间 B，>1200 = 高位 C。
+ * 实现是"边沿触发"：只在档位变化时下发一次目标（不会每拍覆盖）。
+ * 方向接反了就交换对应两档的数值即可。 */
+#define UNITREE_SEL_CH         CH[11]
 #define UNITREE_POS_A0         0.0f
 #define UNITREE_POS_A1         0.0f
 #define UNITREE_POS_B0         1.0f
 #define UNITREE_POS_B1        (-0.88f)
+#define UNITREE_POS_C0         1.78f
+#define UNITREE_POS_C1        (-1.76f)
 
 Unitree_GO_HandleTypeDef g_go_joint[UNITREE_JOINT_NUM];   // 三颗电机句柄（打印要用，非 static）
 volatile float g_go_kp[UNITREE_JOINT_NUM] = {UNITREE_JOINT_KP, UNITREE_JOINT_KP, UNITREE_JOINT_KP};
@@ -1835,7 +1840,7 @@ void App_Unitree(void *argument)
 	Unitree_SetGains(1, 60.0f, 5.0f);   // ID 1
 	Unitree_SetGains(2, 21.0f, 10.0f);   // ID 2
 
-	/* 初始目标：位置 A（0 点）——之后由 CH[9] 切换 A/B */
+	/* 初始目标：位置 A（0 点）——之后由 CH[11]（遥控第 12 路）切换 A/B/C */
 	Unitree_SetJointPos(0, UNITREE_POS_A0);
 	Unitree_SetJointPos(1, UNITREE_POS_A1);
 	// Unitree_SetJointPos(2, -1.5f);
@@ -1843,37 +1848,42 @@ void App_Unitree(void *argument)
 	for (;;){
 
 		g_unitree_loop_cnt++;
-		/* ---- CH[9] 选位（边沿触发，带滞回）：低位 → A（0 点），高位 → B（1.0 / -0.55）---- */
+		/* ---- CH[11]（遥控第 12 路）三档选位（边沿触发）：低位 A，中间 B，高位 C ---- */
 		{
-			static uint8_t s_sel_state = 0xFFu;   // 0=位置B, 1=位置A, 0xFF=尚未判断
+			static uint8_t s_sel_state = 0xFFu;   // 0=位置A, 1=位置B, 2=位置C, 0xFF=尚未判断
 			uint8_t sel;
 
 			if (UNITREE_SEL_CH < 800u)
 			{
-				sel = 1u;                          // 低位 → 位置 A
+				sel = 0u;                          // 低位 → 位置 A
 			}
 			else if (UNITREE_SEL_CH > 1200u)
 			{
-				sel = 0u;                          // 高位 → 位置 B
+				sel = 2u;                          // 高位 → 位置 C
 			}
 			else
 			{
-				sel = s_sel_state;                 // 中间区保持（滞回）
+				sel = 1u;                          // 中间区 → 位置 B
 			}
 
 			if (sel != s_sel_state)
 			{
 				s_sel_state = sel;
 
-				if (sel != 0u)
+				if (sel == 0u)
 				{
 					Unitree_SetJointPos(0, UNITREE_POS_A0);   // 位置 A：0 点
 					Unitree_SetJointPos(1, UNITREE_POS_A1);
 				}
+				else if (sel == 1u)
+				{
+					Unitree_SetJointPos(0, UNITREE_POS_B0);   // 位置 B：+1.0 / -0.88
+					Unitree_SetJointPos(1, UNITREE_POS_B1);
+				}
 				else
 				{
-					Unitree_SetJointPos(0, UNITREE_POS_B0);   // 位置 B：
-					Unitree_SetJointPos(1, UNITREE_POS_B1);
+					Unitree_SetJointPos(0, UNITREE_POS_C0);   // 位置 C：+1.78 / -1.76
+					Unitree_SetJointPos(1, UNITREE_POS_C1);
 				}
 			}
 		}

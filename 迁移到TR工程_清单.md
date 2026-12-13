@@ -25,7 +25,7 @@
 | 全局：`DJI_C620_HandleTypeDef arm3508[ARM3508_NUM]`、`s_traj[]` | 同上 |
 | 函数：`Arm3508_Init / LatchTargets / TrajUpdate / SetAngle(Rad/Deg) / GetAngle / SetZero / TrapezoidMove(Deg) / TrapFollowDeg / IsMoving / GetPlanVel / TestSweep` | `^void Arm3508_Init` 起的整段 |
 | 函数：`ARM_SwitchEdge` | `static uint8_t ARM_SwitchEdge` |
-| 任务：`App_Arm3508`（含 CH[7]/CH[8]/CH[11] 三组两档逻辑 + 0x200/0x1FF 发送）| `^void App_Arm3508` |
+| 任务：`App_Arm3508`（含 CH[7]/CH[8]/CH[9] 三组两档逻辑 + 0x200/0x1FF 发送）| `^void App_Arm3508` |
 
 `arm3508.h` 导出：`ARM3508_NUM`、`extern arm3508[]`、上面所有 `Arm3508_*` 函数、`void App_Arm3508(void*)`。
 
@@ -51,10 +51,10 @@
 
 | 内容 | 搜索关键字 |
 | --- | --- |
-| 宏：`UNITREE_JOINT_NUM/RATIO/KP/KD/ZERO_AT_BOOT`、`UNITREE_POS_A0/A1/B0/B1`、`UNITREE_SEL_CH` | `达妙 DM4310` 段落上方的 `宇树 GO-M8010-6 关节` 注释段 |
+| 宏：`UNITREE_JOINT_NUM/RATIO/KP/KD/ZERO_AT_BOOT`、`UNITREE_POS_A0/A1/B0/B1/C0/C1`、`UNITREE_SEL_CH` | `达妙 DM4310` 段落上方的 `宇树 GO-M8010-6 关节` 注释段 |
 | 全局：`g_go_joint[]`、`g_go_kp[]`、`g_go_kd[]`、`s_go_zeroed[]`、`g_unitree_joint_target[]`、`s_go_id[]` | 同上 |
 | 函数：`Unitree_SetJointPos / GetJointPos / SetGains` | `^void Unitree_SetJointPos` 起 |
-| 任务：`App_Unitree`（三颗顺序收发 + CH[9] A/B 选位）| `^void App_Unitree` |
+| 任务：`App_Unitree`（三颗顺序收发 + CH[11] 三档 A/B/C 选位）| `^void App_Unitree` |
 
 依赖：`TR\bsp\uper\Unitree_GO.c/.h` ✓ 已存在；485 口是 `UNITREE_GO_485_UART`（我们用的是 USART3，需确认 TR 工程里对应的是哪路 485，改宏即可）。
 
@@ -100,8 +100,8 @@
 
 | 阶段 | 验证方法 | 通过标准 |
 | --- | --- | --- |
-| 1 | 拨 CH[7]/CH[11] | CAN2 的 3508 平滑转到 400°/-400°，CH[8] 那组到 -75° |
-| 2 | 拨 CH[9] | 宇树 0 号到 1.0 rad、1 号到 -0.55 rad（低位回 0）|
+| 1 | 拨 CH[7]/CH[9] | CAN2 的 3508 平滑转到 300°/-300°，CH[8] 那组到 -85°/-72° |
+| 2 | 拨 CH[11] | 低位 A：0/0；中间 B：+1.0/-0.88；高位 C：+1.78/-1.76 rad |
 | 3 | 拨 CH[1] | 两颗 P630 转到 ±90°（一正一反）|
 | 达妙 | 保持 TR 原有 | 仍然能正常使能（关键基线，不能破坏）|
 
