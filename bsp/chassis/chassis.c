@@ -255,10 +255,10 @@ static void Chassis_Contrary_Calculte(Chassis_Data *chassis_data)
     // 麦轮逆运动学解算  轮序: 0=左前(LF) 1=右前(RF) 2=右后(RB) 3=左后(LB)
     // 轮速 = 前后分量 ± 左右分量 ± 旋转分量*(lx+ly)
     // 注意：若实测平移或旋转方向相反，需相应取反 Vy / Vw
-    chassis_data->wheel_cal_Speed[0] =  -Vx - Vy + 2*Vw * (lx + ly); // LF
-    chassis_data->wheel_cal_Speed[1] =  -Vx + Vy + 2*Vw * (lx + ly); // RF
-    chassis_data->wheel_cal_Speed[2] =   Vx + Vy + 2*Vw * (lx + ly); // RB
-    chassis_data->wheel_cal_Speed[3] =   Vx - Vy + 2*Vw * (lx + ly); // LB
+    chassis_data->wheel_cal_Speed[0] =  -Vy + Vx + 2*Vw * (lx + ly); // LF
+    chassis_data->wheel_cal_Speed[1] =  -Vy - Vx + 2*Vw * (lx + ly); // RF
+    chassis_data->wheel_cal_Speed[2] =   Vy - Vx + 2*Vw * (lx + ly); // RB
+    chassis_data->wheel_cal_Speed[3] =   Vy + Vx + 2*Vw * (lx + ly); // LB
 
     // 刹车/雷达错误时急停
     if (chassis_data->stop_flag == 1 || chassis_data->ladar_err_flag == 1)
