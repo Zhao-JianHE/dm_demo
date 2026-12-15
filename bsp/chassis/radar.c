@@ -29,7 +29,8 @@ typedef union
 }F_U8;
 
 
-void Radar_Data_Process(Radar_HandleTypeDef *radar, uint8_t *pdata)
+/* 解析一帧 30 字节指令；返回 1 = 帧头/帧尾/校验全部合法并已更新 radar，0 = 丢弃 */
+uint8_t Radar_Data_Process(Radar_HandleTypeDef *radar, uint8_t *pdata)
 {
     F_U8 x;
     F_U8 y;
@@ -81,11 +82,13 @@ void Radar_Data_Process(Radar_HandleTypeDef *radar, uint8_t *pdata)
             radar->route_flag = pdata[25];
             radar->transmit_block_flag = pdata[26];
             radar->error_flag = pdata[27];
+
+            return 1u;
         }
 
     }
 
-
+    return 0u;
 }
 
 static uint8_t Ccr_Check(uint8_t *message, uint8_t start_index, uint8_t len)

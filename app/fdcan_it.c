@@ -279,6 +279,8 @@ YawTel_TypeDef yaw_tel = {0};
  *       数值与遥控器输入板子的量程一致，±CHASSIS_INPUT_MAX）；
  *       小电脑超过 NUC_CMD_TIMEOUT_MS 没有新数据 → 自动回落到遥控器摇杆；
  *   0 = 只用遥控器。
+ *   小电脑在线时锁头是否仍然生效由下面的 CHASSIS_NUC_YAW_LOCK 决定：
+ *   默认 = 锁定（z 被锁头环接管），=0 才是小电脑 z 开环控转向。
  *
  * 底盘“能不能动”的判定（和上面“用谁的速度”是两件事）：
  *   遥控器在线（SBUS 无 failsafe 且 100ms 内有帧）或 小电脑在线 → 允许运动；
@@ -286,6 +288,14 @@ YawTel_TypeDef yaw_tel = {0};
  *   （以前是遥控器掉线就停，只接小电脑时底盘不动；现在改成“或”的关系。） */
 #define CHASSIS_CMD_FROM_NUC   1
 #define NUC_CMD_TIMEOUT_MS     200u
+
+/* 小电脑在线时陀螺仪锁头（yaw 环）是否仍然生效：
+ *   1 = 生效（默认，与《底盘小电脑通信协议 v1.0》§5.3 一致）：
+ *       陀螺仪在线就一直由 pid_w 锁航向（保持上电朝向），平移照常；
+ *       小电脑 z 字段只作为速度来源填进 input Vw，进 Chassis_Control 后被航向环接管，不生效。
+ *   0 = 小电脑在线时关掉锁头，由小电脑的 z 直接开环控转向（旧行为）。
+ * 只在 CHASSIS_YAW_HOLD=1 时有意义。 */
+#define CHASSIS_NUC_YAW_LOCK   1
 
 #define HI14_RATE_NUM   (sizeof(hi14_rates) / sizeof(hi14_rates[0]))
 
@@ -1308,8 +1318,8 @@ void App_SBUS_Chassis(void *argument)
 	{
 		/* CH[3] = 顺逆旋转：拨离中位 → 开环旋转（不用陀螺仪）；中位 → 锁头 */
 		float ch3_axis      = SBUS_Axis(CH[3]);
-		uint8_t yaw_hold_on = 0u;   // 本周期是否开 yaw 锁头环（旋转时强制关掉）
-		uint8_t nuc_online  = 0u;   // 小电脑本周期是否在线（它给 wz，同样不锁头）
+		uint8_t yaw_hold_on = 0u;   // 本周期是否开 yaw 锁头环（仅 CH[3] 手动旋转时强制关掉）
+		uint8_t nuc_online  = 0u;   // 小电脑本周期是否在线（速度来源；锁头是否关见 CHASSIS_NUC_YAW_LOCK）
 		uint8_t sbus_online = 0u;   // 遥控器本周期是否在线（无 failsafe 标志且 100ms 内有帧）
 
 		/* CH5 → PC14/PE9：>+25% 两路高（PC14=1）；<-25% PC14 低、PE9 高；中位/丢信号都低 */
@@ -1338,7 +1348,8 @@ void App_SBUS_Chassis(void *argument)
 		{
 #if CHASSIS_CMD_FROM_NUC
 			/* 小电脑在线 → 用它给的 vx/vy/wz（radar.c 那 30 字节包里的 x/y/z 三个 float，
-			 * 格式完全不变）。两边都在线时小电脑优先；遥控器不在线也照走。 */
+			 * 格式完全不变）。两边都在线时小电脑优先；遥控器不在线也照走。
+			 * 其中 wz 是否真的生效看 CHASSIS_NUC_YAW_LOCK（默认 1 = 被陀螺仪锁头环接管）。 */
 			if (nuc_online != 0u)
 			{
 				sbus_chassis.input_world_velocity.Vx = NUC_Clamp(radar.x);
@@ -1373,9 +1384,14 @@ void App_SBUS_Chassis(void *argument)
 				s_yaw_ready = 1u;
 			}
 
+#if CHASSIS_NUC_YAW_LOCK
+			if (ch3_axis != 0.0f)
+#else
 			if ((ch3_axis != 0.0f) || (nuc_online != 0u))
+#endif
 			{
-				/* 正在手动顺逆旋转（CH[3]）或小电脑直接给 wz：都不用陀螺仪、不做锁头（开环）。
+				/* 正在手动顺逆旋转（CH[3]）；CHASSIS_NUC_YAW_LOCK=0 时小电脑直给 wz 也走这里。
+				 * 这期间不用陀螺仪、不做锁头（开环）。
 				 * 基准持续跟随当前朝向，所以松手（拨回中位）时就锁在这个新朝向上，不会弹回。
 				 * 注意：这里不碰 s_yaw_dir —— 锁头方向只由闭环自己判定，
 				 *       CH[3] 怎么转都不会改变锁头方向。 */

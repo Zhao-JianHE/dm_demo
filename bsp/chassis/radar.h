@@ -43,7 +43,8 @@ typedef struct
 #define NUC_REPLY_TAIL          0xBBu
 #define NUC_REPLY_LEN           5u
 
-void Radar_Data_Process(Radar_HandleTypeDef *radar, uint8_t *pdata);
+/* 解析一帧 30 字节指令；返回 1 = 帧头/帧尾/校验全部合法并已更新 radar，0 = 丢弃 */
+uint8_t Radar_Data_Process(Radar_HandleTypeDef *radar, uint8_t *pdata);
 
 /* 给"小电脑"回一个 int16 值（非阻塞 DMA 发送，5 字节） */
 void Radar_SendValue(UART_HandleTypeDef *huart, int16_t value);

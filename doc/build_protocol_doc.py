@@ -308,7 +308,7 @@ def build():
     p = add_para(doc, "3. **z（Wz）当前会被航向锁接管**：陀螺仪在线时底盘启用航向锁定，转向由底盘内部环控制，")
     r = p.add_run("z 不生效")
     set_run_font(r, size=10.5, bold=True, color=RGBColor(0xC0, 0x00, 0x00))
-    r = p.add_run("（底盘只做平移并保持上电朝向）。若需由小电脑直接控转向，由电控改一行配置关闭航向锁，协议本身不变。")
+    r = p.add_run("（底盘只做平移并保持上电朝向）。若需由小电脑直接控转向，把 app/fdcan_it.c 里的 CHASSIS_NUC_YAW_LOCK 改成 0 重新编译即可（默认 1 = 锁头生效），协议本身不变。")
     set_run_font(r, size=10.5)
     add_para(doc, "4. **只发不收也能跑**：回包仅用于自检/状态回传，不依赖回包即可控制底盘。")
     add_para(doc, "5. **急停**：直接发「停车帧」（x=y=z=0）最可靠；error_flag=1 目前只被解析、未接入停车逻辑（如需请告知电控补上）。")

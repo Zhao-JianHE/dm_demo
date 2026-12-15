@@ -257,18 +257,29 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 	// 小电脑串口
 	if (huart == &RADAR_SERIAL)
 	{
+		uint8_t nuc_valid = 0u;
+
 		if (Radar_DataHandle != NULL)
 		{
 			xSemaphoreGiveFromISR(Radar_DataHandle, NULL);
 		}
-		Radar_Data_Process(&radar, radar_rev_buff);
-		radar_stamp_ms = HAL_GetTick();   // 记录"小电脑有数据"的时间（底盘判断新鲜度用）
 
-		/* 检测到小电脑包头(0xFF)：立刻回一个值过去（测试链路用）
-		 * 回包格式：AA <值低> <值高> <校验和> BB（5 字节）
-		 * 值默认 = 已经收到过多少包（自增），想发固定值改 radar.h 的 NUC_REPLY_FIXED_VALUE */
-		if ((Size > 0u) && (radar_rev_buff[0] == RADAR_HEAD))
+		/* 只认完整、帧头/帧尾/校验都对的 30 字节包：
+		 *   - 小电脑在线判定（radar_stamp_ms）只由合法帧刷新，避免只插线/线上噪声/波特率不对时
+		 *     误判成"小电脑在线"，把速度来源切到一堆无效数据上；
+		 *   - 校验失败的帧按协议丢弃、不回包。 */
+		if (Size == RADAR_FRAME_LEN)
 		{
+			nuc_valid = Radar_Data_Process(&radar, radar_rev_buff);
+		}
+
+		if (nuc_valid != 0u)
+		{
+			radar_stamp_ms = HAL_GetTick();   // 记录"小电脑有数据"的时间（底盘判断新鲜度用）
+
+			/* 每收到一帧合法包，立刻回一个值过去（链路自检）
+			 * 回包格式：AA <值低> <值高> <校验和> BB（5 字节）
+			 * 值默认 = 已经收到过多少包（自增），想发固定值改 radar.h 的 NUC_REPLY_FIXED_VALUE */
 			nuc_reply_cnt++;
 
 #if (NUC_REPLY_FIXED_VALUE != 0)
