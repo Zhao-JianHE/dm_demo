@@ -570,7 +570,9 @@ void App_print(void *argument)
 		#endif
 
 		#if YAW_TUNE_DEBUG
-		// yaw 环整定采数（50Hz，短行）：Y 目标 实际 偏差 Vw 陀螺Z   （0.001：deg / deg / deg / — / deg/s）
+		// yaw 环整定/排障（50Hz，短行）：Y 目标 实际 偏差 Vw 陀螺Z 锁头 小电脑在线 遥控器在线 CH3
+		//   后 4 项：hold=锁头是否真正介入（1=是）；nuc/sbus=速度来源是否在线；CH3=采信的 CH[3] 值
+		//   （0.001：deg / deg / deg / — / deg/s）
 		{
 			static uint32_t s_yaw_tick = 0;
 			static char s_yaw_line[120];
@@ -591,6 +593,14 @@ void App_print(void *argument)
 				AppendI32(s_yaw_line, &q, (int32_t)(yaw_tel.vw * 1000.0f));
 				AppendStr(s_yaw_line, &q, " ");
 				AppendI32(s_yaw_line, &q, (int32_t)(yaw_tel.gz * 1000.0f));
+				AppendStr(s_yaw_line, &q, " ");
+				AppendU32(s_yaw_line, &q, (uint32_t)yaw_tel.hold);
+				AppendStr(s_yaw_line, &q, " ");
+				AppendU32(s_yaw_line, &q, (uint32_t)yaw_tel.nuc_online);
+				AppendStr(s_yaw_line, &q, " ");
+				AppendU32(s_yaw_line, &q, (uint32_t)yaw_tel.sbus_online);
+				AppendStr(s_yaw_line, &q, " ");
+				AppendI32(s_yaw_line, &q, (int32_t)yaw_tel.ch3_axis);
 				AppendStr(s_yaw_line, &q, "\r\n");
 				HAL_UART_Transmit(&huart1, (uint8_t *)s_yaw_line, (uint16_t)q, HAL_MAX_DELAY);
 			}

@@ -81,6 +81,10 @@ typedef struct
 	float err;      // 偏差 deg
 	float vw;       // yaw 环输出的角速度指令
 	float gz;       // 陀螺 Z 轴角速度 deg/s
+	uint8_t hold;        // 本周期锁头是否真正生效（1=航向环介入）
+	uint8_t nuc_online;  // 小电脑本周期是否在线
+	uint8_t sbus_online; // 遥控器本周期是否在线
+	float ch3_axis;      // 遥控器 CH[3] 采信值（遥控器离线时强制 0）
 } YawTel_TypeDef;
 
 extern YawTel_TypeDef yaw_tel;
