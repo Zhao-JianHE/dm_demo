@@ -1009,6 +1009,26 @@
               <FileType>5</FileType>
               <FilePath>..\bsp\uper\DM4310.h</FilePath>
             </File>
+            <File>
+              <FileName>DM_S2325.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\bsp\uper\DM_S2325.c</FilePath>
+            </File>
+            <File>
+              <FileName>DM_S2325.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\bsp\uper\DM_S2325.h</FilePath>
+            </File>
+            <File>
+              <FileName>DM_S2325_Upper.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\bsp\uper\DM_S2325_Upper.c</FilePath>
+            </File>
+            <File>
+              <FileName>DM_S2325_Upper.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\bsp\uper\DM_S2325_Upper.h</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
