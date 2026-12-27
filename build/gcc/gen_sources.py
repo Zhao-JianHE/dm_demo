@@ -16,10 +16,13 @@ for g in t.findall('Groups/Group'):
         p = os.path.normpath(os.path.join(mdk, fp.replace('\\', '/')))
         if p.lower().endswith('.h'):
             continue
-        if p.endswith('startup_stm32h723xx.s'):
+        # Keil 工程里写的是 Windows 反斜杠；统一成 / 再判断路径后缀，
+        # 否则在 Windows 上跑本脚本时 RVDS 的 port.c 不会被换成 GCC port。
+        p_slash = p.replace('\\', '/')
+        if p_slash.endswith('startup_stm32h723xx.s'):
             startup = os.path.join(root, 'Drivers/CMSIS/Device/ST/STM32H7xx/Source/Templates/gcc/startup_stm32h723xx.s')
             continue
-        if p.endswith('portable/RVDS/ARM_CM4F/port.c'):
+        if p_slash.endswith('portable/RVDS/ARM_CM4F/port.c'):
             p = os.path.join(root, 'build/gcc/port/port.c')
         srcs.append(p)
 

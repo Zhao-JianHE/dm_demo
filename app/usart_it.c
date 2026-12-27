@@ -45,6 +45,12 @@ volatile uint8_t sbus_footer = 0;
  * 超时就回落到遥控器摇杆。包格式不变（还是 radar.c 那 30 字节）。 */
 volatile uint32_t radar_stamp_ms = 0;
 
+/* 位置伺服帧（0xFC, 38B）的中断→任务邮箱。
+ * 中断里先写数据、再写时间戳、最后 rx_count++；任务在临界区里一起拷走。 */
+static volatile PoseLink_Frame s_pose_mailbox;
+static volatile uint32_t s_pose_mailbox_stamp_ms = 0;
+static volatile uint32_t s_pose_rx_count = 0;
+
 uint8_t gyro_cmd[] = {0x77, 0x05, 0x00, 0x0C, 0x08, 0x19}; // 陀螺仪命令
 uint8_t nuc_cmd[] = {0xAA, 0x01, 0x01, 0xBB};							 // 小电脑显示图片初始化
 uint8_t nuc_cmd1[] = {0xAA, 0x02, 0x00, 0xBB};						 // 对接完发这个
@@ -258,6 +264,8 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 	if (huart == &RADAR_SERIAL)
 	{
 		uint8_t nuc_valid = 0u;
+		uint8_t pose_valid = 0u;
+		PoseLink_Frame pose_frame;
 
 		if (Radar_DataHandle != NULL)
 		{
@@ -272,10 +280,38 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 		{
 			nuc_valid = Radar_Data_Process(&radar, radar_rev_buff);
 		}
-
-		if (nuc_valid != 0u)
+		else if (Size == POSE_LINK_FRAME_LEN)
 		{
-			radar_stamp_ms = HAL_GetTick();   // 记录"小电脑有数据"的时间（底盘判断新鲜度用）
+			pose_valid = PoseLink_Data_Process(&pose_frame, radar_rev_buff, Size);
+			if (pose_valid != 0u)
+			{
+				s_pose_mailbox = pose_frame;
+				s_pose_mailbox_stamp_ms = HAL_GetTick();
+				s_pose_rx_count++;
+
+				/* 位置伺服帧不携带旧的 x/y 速度语义：清掉旧速度，防止退出伺服后被误用。 */
+				radar.x = 0.0f;
+				radar.y = 0.0f;
+				radar.z = 0.0f;
+			}
+		}
+
+		if (nuc_valid != 0u || pose_valid != 0u)
+		{
+			/* 旧速度帧照旧刷新“小电脑在线”。位置伺服帧只有 ENABLE=1 才算在线，
+			 * 清 ENABLE 的释放帧不刷新，旧通道不会把释放误当成仍在控制。 */
+			if (nuc_valid != 0u)
+			{
+				radar_stamp_ms = HAL_GetTick();
+			}
+			else if ((pose_frame.flags & POSE_LINK_FLAG_ENABLE) != 0u)
+			{
+				radar_stamp_ms = HAL_GetTick();
+			}
+			else
+			{
+				radar_stamp_ms = 0u;
+			}
 
 			/* 每收到一帧合法包，立刻回一个值过去（链路自检）
 			 * 回包格式：AA <值低> <值高> <校验和> BB（5 字节）
@@ -376,6 +412,33 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 			__HAL_DMA_DISABLE_IT(&HANDLE_SERIAL_RX, DMA_IT_HT);
 		}
 	}
+}
+
+uint8_t PoseLink_TakeSnapshot(PoseLink_Frame *out, uint32_t *stamp_ms, uint32_t *rx_count)
+{
+	PoseLink_Frame copy;
+	uint32_t stamp;
+	uint32_t count;
+
+	taskENTER_CRITICAL();
+	copy = (PoseLink_Frame)s_pose_mailbox;
+	stamp = s_pose_mailbox_stamp_ms;
+	count = s_pose_rx_count;
+	taskEXIT_CRITICAL();
+
+	if (out != NULL)
+	{
+		*out = copy;
+	}
+	if (stamp_ms != NULL)
+	{
+		*stamp_ms = stamp;
+	}
+	if (rx_count != NULL)
+	{
+		*rx_count = count;
+	}
+	return (count != 0u) ? 1u : 0u;
 }
 
 void App_Uart(void *argument)

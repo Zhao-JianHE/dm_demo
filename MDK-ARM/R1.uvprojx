@@ -978,6 +978,16 @@
               <FileType>1</FileType>
               <FilePath>..\app\chassis_control.c</FilePath>
             </File>
+            <File>
+              <FileName>pose_servo.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\app\pose_servo.c</FilePath>
+            </File>
+            <File>
+              <FileName>pose_servo_app.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\app\pose_servo_app.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

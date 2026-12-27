@@ -91,6 +91,51 @@ uint8_t Radar_Data_Process(Radar_HandleTypeDef *radar, uint8_t *pdata)
     return 0u;
 }
 
+static float PoseLink_ReadFloat(const uint8_t *p)
+{
+    F_U8 v;
+    v.u8[0] = p[0];
+    v.u8[1] = p[1];
+    v.u8[2] = p[2];
+    v.u8[3] = p[3];
+    return v.f;
+}
+
+uint8_t PoseLink_Data_Process(PoseLink_Frame *out, const uint8_t *pdata, uint16_t len)
+{
+    uint8_t sum = 0u;
+    uint16_t i;
+
+    if (out == NULL || pdata == NULL || len != POSE_LINK_FRAME_LEN)
+    {
+        return 0u;
+    }
+    if (pdata[0] != POSE_LINK_HEAD || pdata[37] != POSE_LINK_TAIL)
+    {
+        return 0u;
+    }
+    for (i = 1u; i <= 35u; i++)
+    {
+        sum = (uint8_t)(sum + pdata[i]);
+    }
+    if (sum != pdata[36] || pdata[35] != POSE_LINK_VERSION)
+    {
+        return 0u;
+    }
+
+    out->xg = PoseLink_ReadFloat(&pdata[1]);
+    out->yg = PoseLink_ReadFloat(&pdata[5]);
+    out->theta_g = PoseLink_ReadFloat(&pdata[9]);
+    out->x = PoseLink_ReadFloat(&pdata[13]);
+    out->y = PoseLink_ReadFloat(&pdata[17]);
+    out->theta = PoseLink_ReadFloat(&pdata[21]);
+    out->linear_speed = PoseLink_ReadFloat(&pdata[25]);
+    out->omega = PoseLink_ReadFloat(&pdata[29]);
+    out->flags = pdata[33];
+    out->seq = pdata[34];
+    return 1u;
+}
+
 static uint8_t Ccr_Check(uint8_t *message, uint8_t start_index, uint8_t len)
 {
     uint8_t ccr = 0;

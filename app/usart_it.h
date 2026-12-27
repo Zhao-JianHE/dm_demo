@@ -2,6 +2,7 @@
 #define USART_IT_H
 
 #include "main.h"
+#include "radar.h"
 
 //手柄      5
 #define SBUS_FRAME_LENGTH 25
@@ -18,7 +19,9 @@
 #define GYRO_LENGTH 14
 
 //小电脑    6
-#define RADAR_LENGTH 30
+// DMA 接收缓冲按两种帧里较长的那种开：旧速度帧 30 字节 / 新位置伺服帧 38 字节。
+// 实际收到多长由 HAL_UARTEx_RxEventCallback 的 Size 决定，再按帧头分派。
+#define RADAR_LENGTH 38
 #define RADAR_SERIAL huart10
 #define RADAR_SERIAL_RX hdma_usart10_rx
 
@@ -98,5 +101,9 @@ void SBUS_Process(const uint8_t *data, uint16_t size);
 /* 把 IMU 的 acc(G) / gyr(deg/s) 主动发给小电脑（USART10）。
  * 内部是阻塞发送（约 2.34ms），只能在任务里调用，禁止在任何中断回调里调用。 */
 void imu_data_transmit_to_pc(float acc[3], float gyr[3]);
+
+/* 取最近一帧合法位置伺服帧的线程安全快照（任务里调用）。
+ * 返回 1 = 至少收到过一帧；*stamp_ms / *rx_count 用于判断新鲜度和新样本。 */
+uint8_t PoseLink_TakeSnapshot(PoseLink_Frame *out, uint32_t *stamp_ms, uint32_t *rx_count);
 
 #endif

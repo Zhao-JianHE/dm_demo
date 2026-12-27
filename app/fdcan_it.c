@@ -11,6 +11,7 @@
 #include "odrive.h"
 #include "DJI_C610.h"
 #include "P630.h"
+#include "pose_servo_app.h"
 
 /* ================= CAN1：两颗 P630（驱动 M2006-P36）电流环，CH[1] 当开关 =================
  * 驱动在 bsp/uper/P630.c（移植自参考工程 D:\赵\P630），本处只用 RAW 电流模式：
@@ -1338,6 +1339,7 @@ void App_SBUS_Chassis(void *argument)
 		uint8_t yaw_hold_on = 0u;   // 本周期是否开 yaw 锁头环（仅 CH[3] 手动旋转时强制关掉）
 		uint8_t nuc_online  = 0u;   // 小电脑本周期是否在线（只决定速度来源，不再影响锁头）
 		uint8_t sbus_online = 0u;   // 遥控器本周期是否在线（无 failsafe 标志且 100ms 内有帧）
+		uint8_t pose_active = 0u;   // 1 = 0xFC 位置伺服会话接管本拍（见 pose_servo_app.h）
 
 		/* CH5 → PC14/PE9：>+25% 两路高（PC14=1）；<-25% PC14 低、PE9 高；中位/丢信号都低 */
 		CH5_UpdateOutputs();
@@ -1356,41 +1358,51 @@ void App_SBUS_Chassis(void *argument)
 		              ((HAL_GetTick() - radar_stamp_ms) < NUC_CMD_TIMEOUT_MS)) ? 1u : 0u;
 #endif
 
-		if ((sbus_online == 0u) && (nuc_online == 0u))
+		/* 位置伺服：收到过合法 0xFC 帧并 ENABLE 后，本函数返回 1 并已写好
+		 * input_world_velocity / planning_velocity / stop_flag；下面整段旧速度来源与
+		 * 旧锁头逻辑都跳过（不能在两套控制间逐拍混用）。 */
+		pose_active = PoseServo_AppStep(HAL_GetTick(), &sbus_chassis);
+
+		if (pose_active == 0u)
 		{
-			sbus_chassis.input_world_velocity.Vx = 0.0f;
-			sbus_chassis.input_world_velocity.Vy = 0.0f;
-			sbus_chassis.input_world_velocity.Vw = 0.0f;
-			sbus_chassis.planning_velocity.Vx = 0.0f;
-			sbus_chassis.planning_velocity.Vy = 0.0f;
-			sbus_chassis.stop_flag = 1;
-		}
-		else
-		{
-#if CHASSIS_CMD_FROM_NUC
-			/* 小电脑在线 → 用它给的 vx/vy（radar.c 那 30 字节包里的 x/y 两个 float，
-			 * 格式完全不变）。两边都在线时小电脑优先；遥控器不在线也照走。
-			 * z 字段保持原协议行为：不参与转向，这里明确置 0（当前无航向锁头可覆盖它）。 */
-			if (nuc_online != 0u)
+			if ((sbus_online == 0u) && (nuc_online == 0u))
 			{
-				sbus_chassis.input_world_velocity.Vx = NUC_Clamp(radar.x);
-				sbus_chassis.input_world_velocity.Vy = NUC_Clamp(radar.y);
+				sbus_chassis.input_world_velocity.Vx = 0.0f;
+				sbus_chassis.input_world_velocity.Vy = 0.0f;
 				sbus_chassis.input_world_velocity.Vw = 0.0f;
-				sbus_chassis.stop_flag = 0;
+				sbus_chassis.planning_velocity.Vx = 0.0f;
+				sbus_chassis.planning_velocity.Vy = 0.0f;
+				sbus_chassis.stop_flag = 1;
 			}
 			else
-#endif
 			{
-				/* 只有遥控器在线：用摇杆（CH[0]/CH[1] 平移，CH[3] 顺逆旋转） */
-				sbus_chassis.input_world_velocity.Vx = SBUS_Axis(CH[0]);
-				sbus_chassis.input_world_velocity.Vy = SBUS_Axis(CH[1]);
-				/* 旋转用 CH[3]（顺逆旋转杆），保持原有手感 */
-				sbus_chassis.input_world_velocity.Vw = ch3_axis * YAW_ROTATE_SCALE;
-				sbus_chassis.stop_flag = 0;
+#if CHASSIS_CMD_FROM_NUC
+				/* 小电脑在线 → 用它给的 vx/vy（radar.c 那 30 字节包里的 x/y 两个 float，
+				 * 格式完全不变）。两边都在线时小电脑优先；遥控器不在线也照走。
+				 * z 字段保持原协议行为：不参与转向，这里明确置 0（当前无航向锁头可覆盖它）。 */
+				if (nuc_online != 0u)
+				{
+					sbus_chassis.input_world_velocity.Vx = NUC_Clamp(radar.x);
+					sbus_chassis.input_world_velocity.Vy = NUC_Clamp(radar.y);
+					sbus_chassis.input_world_velocity.Vw = 0.0f;
+					sbus_chassis.stop_flag = 0;
+				}
+				else
+#endif
+				{
+					/* 只有遥控器在线：用摇杆（CH[0]/CH[1] 平移，CH[3] 顺逆旋转） */
+					sbus_chassis.input_world_velocity.Vx = SBUS_Axis(CH[0]);
+					sbus_chassis.input_world_velocity.Vy = SBUS_Axis(CH[1]);
+					/* 旋转用 CH[3]（顺逆旋转杆），保持原有手感 */
+					sbus_chassis.input_world_velocity.Vw = ch3_axis * YAW_ROTATE_SCALE;
+					sbus_chassis.stop_flag = 0;
+				}
 			}
+			Velocity_Planning(&sbus_chassis);
 		}
 
-		Velocity_Planning(&sbus_chassis);
+		if (pose_active == 0u)
+		{
 #if CHASSIS_YAW_HOLD
 		/* 用驱动算好的航向锁头：MINS500_data 由 bsp 驱动按原 MINS500 逻辑填充
 		 * （陀螺仪走 485 → bsp/chassis/gyro_HI14485.c；换回 CAN 接法则看 HI14_FROM_CAN）
@@ -1505,6 +1517,21 @@ void App_SBUS_Chassis(void *argument)
 		yaw_tel.ch3_axis    = ch3_axis;
 		Chassis_Control(&sbus_chassis, mid_speed, 0);
 #endif
+		}
+		else
+		{
+			/* 位置伺服的航向/位置环在状态机里；这里走 pid_flag=0 的执行器链路。 */
+			yaw_tel.target = sbus_chassis.target_yaw;
+			yaw_tel.actual = sbus_chassis.current_yaw;
+			yaw_tel.err = sbus_chassis.target_yaw - sbus_chassis.current_yaw;
+			yaw_tel.vw = sbus_chassis.target_world_velocity.Vw;
+			yaw_tel.gz = hi14.gyro[2];
+			yaw_tel.hold = 0u;
+			yaw_tel.nuc_online = 1u;
+			yaw_tel.sbus_online = sbus_online;
+			yaw_tel.ch3_axis = ch3_axis;
+			Chassis_Control(&sbus_chassis, mid_speed, 0);
+		}
 		/* 快慢档：遥控器 CH[8] 两段开关（200=慢档 / 1800=快档），带滞回。
 		 * 遥控器不在线时不更新：此时 CH[] 是 0 或上一帧的残值，拿它判档位没有意义，
 		 * 而且 CH[8]=0 会被判成慢档，让"只连小电脑"的底盘悄悄只剩一半速度。
@@ -1516,6 +1543,11 @@ void App_SBUS_Chassis(void *argument)
 		}
 
 		float wheel_scale = (s_gear_fast != 0u) ? GEAR_FAST_SCALE : GEAR_SLOW_SCALE;
+		if (pose_active != 0u)
+		{
+			/* 位置伺服的执行器换算按快档标定；档位开关只在旧手动/速度帧模式生效。 */
+			wheel_scale = PoseServo_AppWheelScale();
+		}
 
 		for (uint8_t i = 0; i < 4; i++)
 		{

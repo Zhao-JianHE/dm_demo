@@ -70,3 +70,4 @@ uv4.log.lock
 /build/gcc/obj/
 /build/gcc/inc-shim/
 /build/gcc/sources.mk
+/build/host-tests/
