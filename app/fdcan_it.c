@@ -238,13 +238,18 @@ static const HI14_RateTypeDef hi14_rates[] =
 
 #define HI14_RATE_SCAN   0   // 1=波特率自动扫描；0=固定用 MX_FDCAN3_Init 设的速率（500k）
 
-/* 是否用 IMU 航向给底盘做"锁头"（yaw 环）：
- *   1 = 启用（当前选择）—— 松手后锁定当时朝向，pid_w 维持航向；
- *                          平移（前进/后退/左移/右移）都由锁头保持同一朝向
- *   0 = 不启用 —— 纯开环，遥控器直接给平移+旋转，不做航向闭环
- * 锁头与平移方向无关：不管摇杆往哪个方向推，环里都只盯 heading 误差，
- * 所以前后左右都能保持航向。CH[3] 本身仍然是纯开环旋转（见下面 YAW_ROTATE_SCALE）。 */
-#define CHASSIS_YAW_HOLD   1
+/* 底盘航向零位规则：车头方向永远是 0°，零位跟着车头走。
+ *   - 底盘不拿 IMU 的场地绝对航向去改 current_yaw，Chassis_Init 后
+ *     target_yaw / current_yaw 始终为 0°（车体系）；
+ *   - 无论 CH[3] 手动旋转还是外力把车体转动，转到的任意新朝向，其车头方向仍是 0°；
+ *     松手/停止旋转后不回正、不重新锁到上电朝向；
+ *   - 平移的 Vx/Vy 始终按当前车头的前/后/左/右解释（坐标变换用 0°）。
+ *   - 小电脑的 z 字段保持原有"不参与转向"的行为（固件忽略，只收 x/y 平移）。
+ *
+ * CHASSIS_YAW_HOLD 只保留旧的可选"场地固定航向锁头"，当前必须为 0：
+ *   1 = 旧行为：用 IMU 上电首次有效帧为世界 0° 并锁住（会回正，不符合车头零位规则）
+ *   0 = 当前行为：车头零位，关闭 IMU 航向锁头，旋转纯开环。 */
+#define CHASSIS_YAW_HOLD   0
 /* 符号：仅在 CHASSIS_YAW_HOLD=1 时用。
  * 陀螺仪驱动的航向已经在 bsp 层统一成"逆时针为正"（与原 MINS500 一致），
  * 但锁头环的反馈方向还取决于 Vw→车体旋转的实际方向，所以最终用
@@ -257,6 +262,9 @@ static const HI14_RateTypeDef hi14_rates[] =
 #define CHASSIS_YAW_SIGN   (+1.0f)
 #define YAW_DIR_FIXED      0
 
+/* 旧场地锁头模式（CHASSIS_YAW_HOLD=1）用的世界零位，默认车头零位模式下不参与控制。 */
+#define CHASSIS_YAW_ZERO_DEG   0.0f
+
 /* yaw 环整定开关：1 = 目标航向在 ±YAW_TUNE_STEP_DEG 之间方波切换（阶跃测试），
  *                 同时把 target/actual/err/Vw/gyroZ 以 50Hz 从串口输出，供采数拟合；
  *                 0 = 正常锁头（恒定目标）。整定已完成，置 0。 */
@@ -266,12 +274,13 @@ static const HI14_RateTypeDef hi14_rates[] =
 
 /* 顺逆旋转：遥控器 CH[3] 拨杆，纯开环
  *   拨离中位 → 开环旋转（不用陀螺仪、不做锁头），方向由拨杆方向决定
- *   拨回中位 → 锁头接管，锁在松手时的朝向（锁头开着时）
+ *   拨回中位 → 停止旋转，当前车头方向就是新的 0°（CHASSIS_YAW_HOLD=0，不回正）
  * YAW_ROTATE_SCALE = 满杆旋转量的缩放，1.0 = 保持原有手感（不额外限制）。 */
 #define YAW_ROTATE_SCALE    1.0f
 
 /* yaw 环遥测（类型声明在 fdcan_it.h，供 app/chassis_control.c 打印）。
- * CHASSIS_YAW_HOLD=1 时由 App_SBUS_Chassis 每周期填写；=0 时那行 Y 恒为 0。 */
+ * 每周期由 App_SBUS_Chassis 填写；车头零位模式（CHASSIS_YAW_HOLD=0）下
+ * target/actual/err/hold 恒 0，gz/vw 仍显示真实角速度与开环转向输出。 */
 YawTel_TypeDef yaw_tel = {0};
 
 /* 底盘速度来源：小电脑（上位机）通过雷达包下发的 vx/vy/wz
@@ -279,7 +288,8 @@ YawTel_TypeDef yaw_tel = {0};
  *       数值与遥控器输入板子的量程一致，±CHASSIS_INPUT_MAX）；
  *       小电脑超过 NUC_CMD_TIMEOUT_MS 没有新数据 → 自动回落到遥控器摇杆；
  *   0 = 只用遥控器。
- *   小电脑在线不影响锁头：它只决定速度来源，航向仍由底盘陀螺仪环保持。
+ *   当前是车头零位模式（CHASSIS_YAW_HOLD=0）：小电脑只决定速度来源，
+ *   x/y 按当前车头前后左右解释，z 仍被忽略（不参与转向）。
  *
  * 底盘“能不能动”的判定（和上面“用谁的速度”是两件事）：
  *   遥控器在线（SBUS 无 failsafe 且 100ms 内有帧）或 小电脑在线 → 允许运动；
@@ -288,11 +298,11 @@ YawTel_TypeDef yaw_tel = {0};
 #define CHASSIS_CMD_FROM_NUC   1
 #define NUC_CMD_TIMEOUT_MS     200u
 
-/* 陀螺仪锁头（yaw 环）的使能规则：
+/* 陀螺仪锁头（yaw 环）的使能规则（只在旧的可选 CHASSIS_YAW_HOLD=1 时有意义）：
  *   只要 IMU 有效，遥控器和小电脑两种速度来源都走同一个航向环——不再提供
  *   “小电脑在线就关闭锁头”的开关。小电脑的 z 字段不再参与转向控制。
  *   只有遥控器 CH[3] 明确拨离中位时，才临时切到开环旋转（此时不锁头）。
- * 只在 CHASSIS_YAW_HOLD=1 时有意义。 */
+ * 当前 CHASSIS_YAW_HOLD=0（车头零位）：以上旧锁头全部不参与，转向均为开环。 */
 
 #define HI14_RATE_NUM   (sizeof(hi14_rates) / sizeof(hi14_rates[0]))
 
@@ -706,6 +716,14 @@ void Test_3508_Task(void *argument)
 void Chassis_C620_Init(void)
 {
 	FDCAN_Init(&hfdcan1);
+
+	/* 四轮 C620 ID → 车上位置（以 15:27 最新实物图为准，车头朝上）：
+	 *        前
+	 *    ID1 左前 LF       ID2 右前 RF
+	 *    ID4 左后 LB       ID3 右后 RB
+	 *        后
+	 * 底部编号是"左4、右3"：后两个电机接线/转向修正后，ID3 是右后、ID4 是左后。
+	 * 这正好对应按名字配套的逆解：LF/RF 在 ID1/2，RB 在 ID3，LB 在 ID4。 */
 	DJI_C620_Init(&wheelLF, &hfdcan1, 1);
 	DJI_C620_Init(&wheelRF, &hfdcan1, 2);
 	DJI_C620_Init(&wheelRB, &hfdcan1, 3);
@@ -736,7 +754,8 @@ void Chassis_C620_Init(void)
 	/* 陀螺仪（HI14-485）在 app/usart_it.c 的 Uart_Init() 里由 HI14485_Init() 启动 */
 #endif
 
-	/* 整定 v7：RB 轮摩擦特别低，闭环轻阻尼、超调 ~20%——单独降 Kp（不影响其他三轮） */
+	/* 整定 v7：实测 C620 ID3 这颗轮摩擦特别低，闭环轻阻尼、超调 ~20%——单独降 Kp。
+	 * ID3 按最新实物图是右后轮（wheelRB），参数留给同一颗物理电机。 */
 	wheelRB.speed_pid.kp = 4.0f;
 
 
@@ -1293,8 +1312,6 @@ void App_SBUS_Chassis(void *argument)
 	static uint8_t s_gear_fast = 1u;   // 快慢档状态（CH[8]）
 	static uint8_t s_p630_div  = 0u;   // P630 控制分频（2ms × 5 = 10ms）
 #if CHASSIS_YAW_HOLD
-	static uint8_t s_yaw_ready = 0;   // IMU 航向可用后才开 yaw 环
-	static float   s_yaw_base  = 0.0f;   // 上电锁定的基准朝向
 	static float   s_yaw_dir   = (YAW_DIR_FIXED != 0) ? (float)(YAW_DIR_FIXED) : (-1.0f);
 	                                // 锁头方向：+1 = 正 Vw 让 heading 增大；只由闭环自身判定，与 CH[3] 无关
 	static float   s_head_last = 0.0f;  // 反馈卡死保护：上一次的航向
@@ -1351,14 +1368,14 @@ void App_SBUS_Chassis(void *argument)
 		else
 		{
 #if CHASSIS_CMD_FROM_NUC
-			/* 小电脑在线 → 用它给的 vx/vy/wz（radar.c 那 30 字节包里的 x/y/z 三个 float，
+			/* 小电脑在线 → 用它给的 vx/vy（radar.c 那 30 字节包里的 x/y 两个 float，
 			 * 格式完全不变）。两边都在线时小电脑优先；遥控器不在线也照走。
-			 * wz 仍先填进 input Vw，但随后只要陀螺仪有效就会被航向环覆盖（两种来源一致）。 */
+			 * z 字段保持原协议行为：不参与转向，这里明确置 0（当前无航向锁头可覆盖它）。 */
 			if (nuc_online != 0u)
 			{
 				sbus_chassis.input_world_velocity.Vx = NUC_Clamp(radar.x);
 				sbus_chassis.input_world_velocity.Vy = NUC_Clamp(radar.y);
-				sbus_chassis.input_world_velocity.Vw = NUC_Clamp(radar.z);
+				sbus_chassis.input_world_velocity.Vw = 0.0f;
 				sbus_chassis.stop_flag = 0;
 			}
 			else
@@ -1377,16 +1394,14 @@ void App_SBUS_Chassis(void *argument)
 #if CHASSIS_YAW_HOLD
 		/* 用驱动算好的航向锁头：MINS500_data 由 bsp 驱动按原 MINS500 逻辑填充
 		 * （陀螺仪走 485 → bsp/chassis/gyro_HI14485.c；换回 CAN 接法则看 HI14_FROM_CAN）
-		 *  —— real_yaw_1 是"上电从 180° 起算"的连续航向，first_flag=1 表示数据有效 */
+		 *  —— real_yaw_1 是"上电首次有效帧为 0°"的连续航向，first_flag=1 表示数据有效。
+		 *     零位只在驱动首次收到该帧时定一次，之后只随车体旋转累计 current_yaw。 */
 		if (MINS500_data.first_flag != 0u)
 		{
 			float heading = MINS500_data.real_yaw_1 * CHASSIS_YAW_SIGN;
 
-			if (s_yaw_ready == 0u)
-			{
-				s_yaw_base = heading;   // 记录上电朝向
-				s_yaw_ready = 1u;
-			}
+			/* 目标航向固定指向上电零位，任何情况下都不跟随旋转改写 */
+			sbus_chassis.target_yaw = CHASSIS_YAW_ZERO_DEG;
 
 			/* 只有遥控器 CH[3] 明确拨离中位（且遥控器在线）时才走开环旋转；
 			 * 其余情况——无论速度指令来自遥控器还是小电脑——都保持陀螺仪锁头。
@@ -1394,11 +1409,10 @@ void App_SBUS_Chassis(void *argument)
 			if (ch3_axis != 0.0f)
 			{
 				/* 正在手动顺逆旋转（CH[3]）。这期间不用陀螺仪、不做锁头（开环）。
-				 * 基准持续跟随当前朝向，所以松手（拨回中位）时就锁在这个新朝向上，不会弹回。
+				 * 只临时关掉锁头让车按摇杆转；目标仍是上电零位，零位不跟着转。
+				 * 松手（拨回中位）后恢复锁头，车会回到上电时的朝向。
 				 * 注意：这里不碰 s_yaw_dir —— 锁头方向只由闭环自己判定，
 				 *       CH[3] 怎么转都不会改变锁头方向。 */
-				s_yaw_base = heading;
-				sbus_chassis.target_yaw = heading;
 				yaw_hold_on = 0u;
 
 				/* 手动旋转期间重置方向兜底检查：这段时间误差没有意义 */
@@ -1408,16 +1422,14 @@ void App_SBUS_Chassis(void *argument)
 			else
 			{
 #if YAW_TUNE
-				/* 整定用：目标航向在 基准±STEP 之间方波切换，采完数据后把 YAW_TUNE 改回 0 */
+				/* 整定用：目标航向在零位±STEP 之间方波切换，采完数据后把 YAW_TUNE 改回 0 */
 				if ((HAL_GetTick() - s_tune_tick) >= YAW_TUNE_HALF_MS)
 				{
 					s_tune_tick = HAL_GetTick();
 					s_tune_sign = (s_tune_sign == 0u) ? 1u : 0u;
 				}
-				sbus_chassis.target_yaw = s_yaw_base +
+				sbus_chassis.target_yaw = CHASSIS_YAW_ZERO_DEG +
 				                          ((s_tune_sign != 0u) ? YAW_TUNE_STEP_DEG : (-YAW_TUNE_STEP_DEG));
-#else
-				sbus_chassis.target_yaw = s_yaw_base;
 #endif
 				yaw_hold_on = 1u;
 
@@ -1465,7 +1477,6 @@ void App_SBUS_Chassis(void *argument)
 		}
 		else
 		{
-			s_yaw_ready = 0u;   // 没有陀螺仪数据就不锁头，保持原来的行为
 			yaw_hold_on = 0u;
 		}
 		Chassis_Control(&sbus_chassis, mid_speed, yaw_hold_on);
@@ -1481,6 +1492,17 @@ void App_SBUS_Chassis(void *argument)
 		yaw_tel.sbus_online = sbus_online;
 		yaw_tel.ch3_axis    = ch3_axis;
 #else
+		/* 车头零位模式：target_yaw / current_yaw 恒为 0（车体系），以上电时 Chassis_Init 的
+		 * 0° 为相对坐标零位；这里只补遥测，供 Y 行看真实陀螺 Z 和在线状态。 */
+		yaw_tel.target = sbus_chassis.target_yaw;
+		yaw_tel.actual = sbus_chassis.current_yaw;
+		yaw_tel.err    = sbus_chassis.target_yaw - sbus_chassis.current_yaw;
+		yaw_tel.vw     = sbus_chassis.target_world_velocity.Vw;
+		yaw_tel.gz     = hi14.gyro[2];
+		yaw_tel.hold   = 0u;
+		yaw_tel.nuc_online  = nuc_online;
+		yaw_tel.sbus_online = sbus_online;
+		yaw_tel.ch3_axis    = ch3_axis;
 		Chassis_Control(&sbus_chassis, mid_speed, 0);
 #endif
 		/* 快慢档：遥控器 CH[8] 两段开关（200=慢档 / 1800=快档），带滞回。
@@ -2027,5 +2049,3 @@ void App_Unitree(void *argument)
 //		osDelay(1);
 //	}
 //}
-
-

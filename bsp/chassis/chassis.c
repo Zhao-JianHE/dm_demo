@@ -61,9 +61,9 @@ void Chassis_Init(Chassis_Data *chassis, float wheel_radius, float chassis_radiu
     chassis->wheel_radius = wheel_radius;     // 轮半径  单位：m
     chassis->chassis_radius = chassis_radius; // 底盘半径  单位：m
 
-    /**  下面这两句是迫不得已  **/
-    chassis->target_yaw = 180.0f; //
-    chassis->current_yaw = 180.0f;
+    /* 车头方向即航向零位：底盘按车体系控制，当前/目标航向都为 0°（车头） */
+    chassis->target_yaw = 0.0f;
+    chassis->current_yaw = 0.0f;
     chassis->yaw_dir = 1.0f;      // 锁头方向默认正；app 层手动旋转一次后会自动纠正
 
     Chassis_Pid_Init();
@@ -190,9 +190,10 @@ void Chassis_Control(Chassis_Data *chassis_data, Chassis_Mode_e chassis_mode,
     }
 
     // 坐标系转换
-    // 注意：本工程 hold 的航向（current_yaw / MINS500_data.real_yaw_1）是"顺时针为正"，
-    //       而世界系->车体系的旋转矩阵要求"逆时针为正"，故这里传 -current_yaw。
-    //       （不取反的话车身每转 θ，摇杆方向会偏 2θ：朝南北看似正常、朝东西正好相反。）
+    // 车头零位模式：current_yaw 恒为 0（车体系），传 -current_yaw 即不旋转；
+    // 摇杆 x=前进/后退、y=左/右，始终相对当前车头。
+    // 若未来启用 CHASSIS_YAW_HOLD=1 的 IMU 世界航向模式，这里仍用 -current_yaw 把
+    // 世界系速度转到车体系（世界->车体旋转矩阵以逆时针为正）。
     Coordinate_Transform_World_To_Robot(&chassis_data->target_world_velocity, &chassis_data->target_robot_velocity, -chassis_data->current_yaw);
     // 逆解算轮速
     Chassis_Contrary_Calculte(chassis_data);
@@ -201,7 +202,7 @@ void Chassis_Control(Chassis_Data *chassis_data, Chassis_Mode_e chassis_mode,
 void Chassis_Control_Auto(Chassis_Data *chassis_data)
 {
 
-    // 坐标系转换（同上：航向取反，保证摇杆/路径的世界系方向与车身朝向无关）
+    // 坐标系转换（同上；车头零位模式下 current_yaw=0，等效车体系直通）
     Coordinate_Transform_World_To_Robot(&chassis_data->target_world_velocity, &chassis_data->target_robot_velocity, -chassis_data->current_yaw);
     // 逆解算轮速
     Chassis_Contrary_Calculte(chassis_data);
@@ -252,13 +253,33 @@ static void Chassis_Contrary_Calculte(Chassis_Data *chassis_data)
     float Vy = chassis_data->target_robot_velocity.Vy;
     float Vw = chassis_data->target_robot_velocity.Vw;
 
-    // 麦轮逆运动学解算  轮序: 0=左前(LF) 1=右前(RF) 2=右后(RB) 3=左后(LB)
-    // 轮速 = 前后分量 ± 左右分量 ± 旋转分量*(lx+ly)
-    // 注意：若实测平移或旋转方向相反，需相应取反 Vy / Vw
-    chassis_data->wheel_cal_Speed[0] =  -Vy + Vx + 2*Vw * (lx + ly); // LF
-    chassis_data->wheel_cal_Speed[1] =  -Vy - Vx + 2*Vw * (lx + ly); // RF
-    chassis_data->wheel_cal_Speed[2] =   Vy - Vx + 2*Vw * (lx + ly); // RB
-    chassis_data->wheel_cal_Speed[3] =   Vy + Vx + 2*Vw * (lx + ly); // LB
+    /* 实车标定的麦轮逆解（车头=图片上方；车体系 +Vx 向前，+Vy 向左）。
+     * 数组下标是"位置角色"，实际 C620 ID 映射见 fdcan_it.c 的 Chassis_C620_Init：
+     *   最新实物图（车头朝上，底部左4右3）：
+     *   ID1=左前LF, ID2=右前RF, ID3=右后RB, ID4=左后LB。
+     *
+     * 以实际 CAN ID 1/2/3/4 排列，各物理轮的 target_speed 符号表
+     * （C620 目标速度为负时电机逆时针，为正时顺时针）：
+     *         ID1  ID2  ID3  ID4
+     *         LF   RF   RB   LB
+     *  Vx前进    +    +    -    -
+     *  Vy左移    +    -    -    +
+     *  Vw旋转    +    +    +    +
+     *
+     * 实车复测：上一版对调两列后，前进/左移的实际方向都整体反了
+     * （前进变后退、左移变右移）。因此把 Vx、Vy 两列分别取反，旋转列不动。
+     *
+     * 修正后实车运动方向：+Vx 向前、-Vx 向后、+Vy 向左、-Vy 向右、
+     * +Vw 为正常旋转方向。
+     * 若以后重新插拔/更换任一电机接线，需要同步更新
+     * Chassis_C620_Init 的 ID 映射或此表；只改其中一个会导致部分方向错误。
+     */
+    float spin = 2.0f * Vw * (lx + ly);
+
+    chassis_data->wheel_cal_Speed[0] =  Vx + Vy + spin; // ID1 LF 左前
+    chassis_data->wheel_cal_Speed[1] =  Vx - Vy + spin; // ID2 RF 右前
+    chassis_data->wheel_cal_Speed[2] = -Vx - Vy + spin; // ID3 RB 右后
+    chassis_data->wheel_cal_Speed[3] = -Vx + Vy + spin; // ID4 LB 左后
 
     // 刹车/雷达错误时急停
     if (chassis_data->stop_flag == 1 || chassis_data->ladar_err_flag == 1)

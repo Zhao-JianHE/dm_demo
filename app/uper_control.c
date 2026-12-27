@@ -114,6 +114,7 @@ void Upper_Init(void)
 
 	/**  电机初始化  **/
 	// 底盘			can1
+	// 最新实物图（车头朝上）：ID1=左前，ID2=右前，ID3=右后，ID4=左后
 	DJI_C620_Init(&wheelLF, &hfdcan1, 1);
 	DJI_C620_Init(&wheelRF, &hfdcan1, 2);
 	DJI_C620_Init(&wheelRB, &hfdcan1, 3);
@@ -707,8 +708,6 @@ void Close_Right_Sucker(void)
 	HAL_GPIO_WritePin(IO_5_GPIO_Port, IO_5_Pin, GPIO_PIN_RESET);
 	HAL_GPIO_WritePin(IO_4_GPIO_Port, IO_4_Pin, GPIO_PIN_RESET);
 }
-
-
 
 
 

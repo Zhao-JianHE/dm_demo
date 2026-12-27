@@ -607,7 +607,7 @@ void App_Uart(void *argument)
  *     bin_frame 涨       → 二进制流解析正常；md_frame 涨 → Modbus 轮询正常
  *     crc_err 涨         → 收得到但帧错：波特率、线长/终端电阻、DE 时序
  *     mode               → 0 = 二进制流，1 = Modbus（当前生效的协议）
- *   航向本身仍写在 MINS500_data 里（real_yaw_1 从 180° 起算），上层不用改。
+ *   航向本身仍写在 MINS500_data 里（real_yaw_1 从上电首次有效帧的 0° 起算），上层不用改。
  * -------------------------------------------------------------------------- */
 void App_Gyro485(void *argument)
 {

@@ -12,11 +12,10 @@
     },
     {
       "label": "flash (CMSIS-DAP)",
-      "detail": "把 MDK-ARM/R1/R1.hex 通过创芯工坊无线 DAP 烧进去",
+      "detail": "用 OpenOCD 把现有 MDK-ARM/R1/R1.hex 通过无线 CMSIS-DAP 烧进去（不经过 Keil AGDI）",
       "type": "shell",
-      "command": "~/.local/opt/icw-flash/flash.sh",
-      "args": ["${workspaceFolder}/MDK-ARM/R1/R1.hex"],
-      "dependsOn": "build (gcc)",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tools/flash_openocd.ps1"],
       "problemMatcher": []
     }
   ]
