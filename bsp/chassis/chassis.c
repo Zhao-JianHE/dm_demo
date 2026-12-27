@@ -24,11 +24,13 @@ float a = 0.001f;
  * CHASSIS_DRIVE_SPEED_TRIM=0.5 把四轮目标转速整体减半，航向环的“Vw → 实际角速度”
  * 对象增益也跟着减半；若 PID 保持原值，锁头会显得无力、纠偏很慢。
  * 这里按 1/TRIM 把 P/I/最小脉冲/速率阻尼同倍放大，恢复到原标定速度下的环增益；
- * 再给一个 25% 的响应加速（只放大误差到 Vw 的环增益，最大输出仍按原标定封顶，
- * 不会超过未降速前的角速度权限）。如果原地出现来回摆，先把 BOOST 降回 1.0。
+ * 再给响应加速（误差到 Vw 的环增益额外 ×1.6，最大输出在恢复原标定权限后再 ×1.25），
+ * 让移动中的航向纠正更有力。如果原地出现来回摆，先降低 YAW_RESPONSE_BOOST；
+ * 如果高速平移时纠偏仍顶不动，再调 YAW_OUTPUT_BOOST。
  */
 #define YAW_TRIM_COMP       (1.0f / CHASSIS_DRIVE_SPEED_TRIM)
-#define YAW_RESPONSE_BOOST  1.25f
+#define YAW_RESPONSE_BOOST  1.6f
+#define YAW_OUTPUT_BOOST    1.25f
 #define YAW_GAIN_SCALE      (YAW_TRIM_COMP * YAW_RESPONSE_BOOST)
 
 /* 锁头静摩擦补偿：误差越过死区后，Vw 至少给到"麦轮真能转起来"的量。
@@ -228,8 +230,8 @@ static void Chassis_Pid_Init(void)
     // pid参数初始化
     // 当前状态（陀螺门控积分版）：
     //   基准 kp=4.0 / ki=0.004 / kd=0 / 死区 0.2° 是整机全速标定时的值；
-    //   现在行走轮限速到 0.5，下面的基准值统一乘 YAW_GAIN_SCALE（补偿 2× 再加速 1.25×），
-    //   最大输出按 6×YAW_TRIM_COMP 封顶，与降速前的最高角速度权限一致。
+    //   现在行走轮限速到 0.5，下面的基准值统一乘 YAW_GAIN_SCALE（补偿 2× 再加速 1.6×），
+    //   最大输出按 6×YAW_TRIM_COMP×YAW_OUTPUT_BOOST 封顶（12×1.25=15）。
     //   积分只在车没动时累加（YAW_INT_GATE_RATE），上限 YAW_INT_LIMIT，过零清零。
     //
     // 历史（换 HI14 CAN 陀螺仪后的实测结论，改参数前先看）：
@@ -240,7 +242,7 @@ static void Chassis_Pid_Init(void)
     //     YAW_MIN_PULSE 最小脉冲 + 适当放大死区来解决，不要盲目加大积分。
     pid_param_init(&pid_w,
                    PID_Position,
-                   6.0f * YAW_TRIM_COMP, // 最大输出：随轮速倍率恢复，不超出原标定权限
+                   6.0f * YAW_TRIM_COMP * YAW_OUTPUT_BOOST, // 最大输出：恢复原权限后再放大 1.25×
                    YAW_INT_LIMIT, // 积分限幅（配合门控：只需要"顶静摩擦"的量）
                    0.2,           // 积分分离（rad≈11.5°）
                    0.003491f,     // 死区（0.2度）
