@@ -6,14 +6,13 @@
  * 航向处理：
  *   1) 传感器给"绝对航向"，驱动只累计增量 delta（展开到 ±180）到 real_yaw；
  *   2) 首次收到数据时把 real_yaw 初始化为 HI14_YAW_INIT_DEG / HI14_YAW_SCALE，
- *      把上电首次有效帧的位置记作累计起点 0°；
+ *      使 real_yaw_1 上电正好从 180° 开始（与底盘 target_yaw 的初值一致）；
  *   3) real_yaw_1 = real_yaw × HI14_YAW_SCALE（刻度修正）。
- *   这里只是 IMU 世界航向的连续累计，只用于观测/可选锁头，不是当前底盘的车头零位。
  * author: balto
  * creation time：2026/9/25
  * ==================================================== */
 
-#define HI14_YAW_INIT_DEG   0.0f       // 上电首次有效帧的累计起始航向（度）
+#define HI14_YAW_INIT_DEG   180.0f     // 上电初始航向（度）
 #define HI14_YAW_SCALE      1.0f       // HI14 由四元数解算，取 1.0
 #define HI14_RAD2DEG        57.29578f
 

@@ -69,7 +69,8 @@ void PoseServo_AppInit(uint32_t now_ms)
 
 float PoseServo_AppWheelScale(void)
 {
-    return 12.0f;   /* 与 fdcan_it.c 的 GEAR_FAST_SCALE / 标定工况一致 */
+    /* 与 fdcan_it.c 的 GEAR_FAST_SCALE 同源：原标定倍率 12 × 全局速度比例。 */
+    return 12.0f * CHASSIS_DRIVE_SPEED_TRIM;
 }
 
 /* 物理量 → 旧执行器链路的摇杆量。状态机输出的是车体系：vx 前，vy 左，omega 逆时针正。 */
@@ -101,11 +102,22 @@ static void PoseServo_WriteActuator(const PoseServoOutput *out, Chassis_Data *ch
         wz_stick = POSE_CCW_STICK_SIGN * ((out->omega > 0.0f) ? w : -w);
     }
 
-    /* 车体系指令直接走 current_yaw=0 的旧链路（不要再被 current_yaw 旋转一次）。 */
+    /*
+     * 车体系指令走 current_yaw=0 的旧链路（不要再被 current_yaw 旋转一次）。
+     *
+     * 注意：旧版 legacy 执行器链路已按“车头零位/场地固定方向”改动回退，它的
+     * Chassis_Contrary_Calculte 逆解相对状态机车体系逆时针转了 90°：
+     *   旧逆解 O(vx,vy) 驱动出来的实际车体运动 == 新版已验证逆解 N(-vy, vx)。
+     * 状态机的 vx/vy 定义为车体系 (+x 前、+y 左)，这里只对“位置伺服分支”做
+     * 入参旋转补偿，让旧逆解最终输出与 N(vx, vy) 相同：
+     *   输入旧链路 (Vx,Vy) = (vy, -vx)  =>  O(vy,-vx) = N(vx,vy)。
+     * 这只改状态机这一条路的指令映射；遥控器/旧 30B 速度帧的 legacy 行为
+     * 保持回退后的原样，没有被这里“修回去”。
+     */
     chassis->current_yaw = 0.0f;
     chassis->target_yaw = 0.0f;
-    chassis->input_world_velocity.Vx = x_stick;
-    chassis->input_world_velocity.Vy = y_stick;
+    chassis->input_world_velocity.Vx = y_stick;
+    chassis->input_world_velocity.Vy = -x_stick;
     chassis->input_world_velocity.Vw = wz_stick;
 
     if (out->state == POSE_SERVO_RUN)

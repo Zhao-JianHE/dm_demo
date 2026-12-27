@@ -554,9 +554,9 @@ void App_print(void *argument)
 				AppendStr(s_line, &p, "\r\n");
 				HAL_UART_Transmit(&huart1, (uint8_t *)s_line, (uint16_t)p, HAL_MAX_DELAY);
 
-				/* H = IMU 累计航向（MINS500_data，仅观测；当前车头零位模式不拿它控制）：
-				 *   H <first_flag> <real_yaw_1×1000>  —— 上电首次有效帧为 0，只累计旋转增量
-				 *   转车体时 real_yaw_1 应连续变化；它不等于底盘车头零位（车头恒为 0°）
+				/* H = 锁头真正用的航向（MINS500_data，不是传感器原始 yaw）：
+				 *   H <first_flag> <real_yaw_1×1000>  —— 上电从 180000 起算，只累计增量
+				 *   转车体时 real_yaw_1 应连续变化；手动逆时针转它应往大走
 				 *   （反了改 gyro_HI14485.h 的 HI14485_YAW_SIGN，别动 CHASSIS_YAW_SIGN） */
 				p = 0;
 				AppendStr(s_line, &p, "H ");

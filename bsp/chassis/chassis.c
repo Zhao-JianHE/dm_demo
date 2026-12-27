@@ -20,11 +20,22 @@ PID_T pid_w = {0};
 
 float a = 0.001f;
 
+/* ===== yaw 环随行走轮限速的增益补偿 =====
+ * CHASSIS_DRIVE_SPEED_TRIM=0.5 把四轮目标转速整体减半，航向环的“Vw → 实际角速度”
+ * 对象增益也跟着减半；若 PID 保持原值，锁头会显得无力、纠偏很慢。
+ * 这里按 1/TRIM 把 P/I/最小脉冲/速率阻尼同倍放大，恢复到原标定速度下的环增益；
+ * 再给一个 25% 的响应加速（只放大误差到 Vw 的环增益，最大输出仍按原标定封顶，
+ * 不会超过未降速前的角速度权限）。如果原地出现来回摆，先把 BOOST 降回 1.0。
+ */
+#define YAW_TRIM_COMP       (1.0f / CHASSIS_DRIVE_SPEED_TRIM)
+#define YAW_RESPONSE_BOOST  1.25f
+#define YAW_GAIN_SCALE      (YAW_TRIM_COMP * YAW_RESPONSE_BOOST)
+
 /* 锁头静摩擦补偿：误差越过死区后，Vw 至少给到"麦轮真能转起来"的量。
  * P 输出掉在起步门槛以下时，车轮动不动取决于摩擦/打滑，表现为原地小幅左右摆；
  * 这里保证"要动就动得起来"。
  * 现场如果变成"一顿一顿"（每次修正量太猛），把它调小；0 = 关闭。 */
-#define YAW_MIN_PULSE   0.05f
+#define YAW_MIN_PULSE   (0.05f * YAW_GAIN_SCALE)
 
 /* ===== yaw 环抗卷绕：陀螺门控积分 =====
  * 死结：静止打滑时 P 输出低于摩擦门槛，车不动，积分就一路堆，越过门槛后把车推过头
@@ -33,7 +44,7 @@ float a = 0.001f;
  *       车一旦真转起来就冻结积分，过零（误差反号）再清零。
  *       这样积分只负责"把车顶动"，不参与"把车推过头"。 */
 #define YAW_INT_GATE_RATE   0.035f   // rad/s（≈2°/s）：|ω| 超过它视为"车在动" → 冻结积分
-#define YAW_INT_LIMIT       0.25f    // 积分项上限（Vw）：够顶静摩擦，过大又会造成过冲
+#define YAW_INT_LIMIT       (0.25f * YAW_GAIN_SCALE)    // 积分项上限（Vw）：够顶静摩擦，过大又会造成过冲
 
 static float s_err_yaw_prev = 0.0f;  // 上一次 yaw 误差（rad），用于判断过零
 static float s_yaw_dir_used = 1.0f;  // 上一次用的锁头方向（方向翻转时清积分）
@@ -48,8 +59,8 @@ static float s_yaw_dir_used = 1.0f;  // 上一次用的锁头方向（方向翻�
  * （HI14485_YAW_SIGN=+1），所以 ω 与 current_yaw 同向；车身朝目标转时 ω 与 err 同号，
  * 用减号才是阻尼。
  * 若烧录后发现"摆得更凶/越锁越飞"→ 说明 ω 符号与预期相反，把 YAW_RATE_KD 改成负值即可（一处）。 */
-#define YAW_RATE_KD        0.5f   // 阻尼系数（Vw 每 rad/s）；0 = 关闭
-#define YAW_RATE_DAMP_MAX  1.5f   // 阻尼项单独限幅，防止高速自旋时把输出带飞
+#define YAW_RATE_KD        (0.5f * YAW_GAIN_SCALE)   // 阻尼系数（Vw 每 rad/s）；0 = 关闭
+#define YAW_RATE_DAMP_MAX  (1.5f * YAW_GAIN_SCALE)   // 阻尼项单独限幅，防止高速自旋时把输出带飞
 
 /**
  *  @brief 底盘初始化
@@ -61,9 +72,9 @@ void Chassis_Init(Chassis_Data *chassis, float wheel_radius, float chassis_radiu
     chassis->wheel_radius = wheel_radius;     // 轮半径  单位：m
     chassis->chassis_radius = chassis_radius; // 底盘半径  单位：m
 
-    /* 车头方向即航向零位：底盘按车体系控制，当前/目标航向都为 0°（车头） */
-    chassis->target_yaw = 0.0f;
-    chassis->current_yaw = 0.0f;
+    /**  下面这两句是迫不得已  **/
+    chassis->target_yaw = 180.0f; //
+    chassis->current_yaw = 180.0f;
     chassis->yaw_dir = 1.0f;      // 锁头方向默认正；app 层手动旋转一次后会自动纠正
 
     Chassis_Pid_Init();
@@ -190,10 +201,9 @@ void Chassis_Control(Chassis_Data *chassis_data, Chassis_Mode_e chassis_mode,
     }
 
     // 坐标系转换
-    // 车头零位模式：current_yaw 恒为 0（车体系），传 -current_yaw 即不旋转；
-    // 摇杆 x=前进/后退、y=左/右，始终相对当前车头。
-    // 若未来启用 CHASSIS_YAW_HOLD=1 的 IMU 世界航向模式，这里仍用 -current_yaw 把
-    // 世界系速度转到车体系（世界->车体旋转矩阵以逆时针为正）。
+    // 注意：本工程 hold 的航向（current_yaw / MINS500_data.real_yaw_1）是"顺时针为正"，
+    //       而世界系->车体系的旋转矩阵要求"逆时针为正"，故这里传 -current_yaw。
+    //       （不取反的话车身每转 θ，摇杆方向会偏 2θ：朝南北看似正常、朝东西正好相反。）
     Coordinate_Transform_World_To_Robot(&chassis_data->target_world_velocity, &chassis_data->target_robot_velocity, -chassis_data->current_yaw);
     // 逆解算轮速
     Chassis_Contrary_Calculte(chassis_data);
@@ -202,7 +212,7 @@ void Chassis_Control(Chassis_Data *chassis_data, Chassis_Mode_e chassis_mode,
 void Chassis_Control_Auto(Chassis_Data *chassis_data)
 {
 
-    // 坐标系转换（同上；车头零位模式下 current_yaw=0，等效车体系直通）
+    // 坐标系转换（同上：航向取反，保证摇杆/路径的世界系方向与车身朝向无关）
     Coordinate_Transform_World_To_Robot(&chassis_data->target_world_velocity, &chassis_data->target_robot_velocity, -chassis_data->current_yaw);
     // 逆解算轮速
     Chassis_Contrary_Calculte(chassis_data);
@@ -217,8 +227,10 @@ static void Chassis_Pid_Init(void)
 {
     // pid参数初始化
     // 当前状态（陀螺门控积分版）：
-    //   kp=4.0 / ki=0.004 / kd=0 / 死区 0.2°，积分只在车没动时累加（YAW_INT_GATE_RATE），
-    //   上限 YAW_INT_LIMIT=0.25，过零清零 —— 既能消静差，又不会形成左右摆的极限环。
+    //   基准 kp=4.0 / ki=0.004 / kd=0 / 死区 0.2° 是整机全速标定时的值；
+    //   现在行走轮限速到 0.5，下面的基准值统一乘 YAW_GAIN_SCALE（补偿 2× 再加速 1.25×），
+    //   最大输出按 6×YAW_TRIM_COMP 封顶，与降速前的最高角速度权限一致。
+    //   积分只在车没动时累加（YAW_INT_GATE_RATE），上限 YAW_INT_LIMIT，过零清零。
     //
     // 历史（换 HI14 CAN 陀螺仪后的实测结论，改参数前先看）：
     //   - kd=4.0 会自激"快速左右摆动"：航向 100Hz 更新、本环 500Hz，误差差分每 10ms 打尖峰 → kd 保持 0；
@@ -228,13 +240,13 @@ static void Chassis_Pid_Init(void)
     //     YAW_MIN_PULSE 最小脉冲 + 适当放大死区来解决，不要盲目加大积分。
     pid_param_init(&pid_w,
                    PID_Position,
-                   6.0f,          // 最大输出 角速度
+                   6.0f * YAW_TRIM_COMP, // 最大输出：随轮速倍率恢复，不超出原标定权限
                    YAW_INT_LIMIT, // 积分限幅（配合门控：只需要"顶静摩擦"的量）
                    0.2,           // 积分分离（rad≈11.5°）
                    0.003491f,     // 死区（0.2度）
                    10.0f,         // 最大误差
-                   4.0f,          // kp   （原 3.0；实测 4.0 收敛干净）
-                   0.004f,        // ki   （配合陀螺门控：只在车没动时累加，消静差用）
+                   4.0f * YAW_GAIN_SCALE,   // kp：补偿限速 + 加快移动时纠偏
+                   0.004f * YAW_GAIN_SCALE, // ki：同样按环增益补偿
                    0.0f);         // kd   （原 4.0；会自激，保持 0）
 }
 
@@ -253,33 +265,13 @@ static void Chassis_Contrary_Calculte(Chassis_Data *chassis_data)
     float Vy = chassis_data->target_robot_velocity.Vy;
     float Vw = chassis_data->target_robot_velocity.Vw;
 
-    /* 实车标定的麦轮逆解（车头=图片上方；车体系 +Vx 向前，+Vy 向左）。
-     * 数组下标是"位置角色"，实际 C620 ID 映射见 fdcan_it.c 的 Chassis_C620_Init：
-     *   最新实物图（车头朝上，底部左4右3）：
-     *   ID1=左前LF, ID2=右前RF, ID3=右后RB, ID4=左后LB。
-     *
-     * 以实际 CAN ID 1/2/3/4 排列，各物理轮的 target_speed 符号表
-     * （C620 目标速度为负时电机逆时针，为正时顺时针）：
-     *         ID1  ID2  ID3  ID4
-     *         LF   RF   RB   LB
-     *  Vx前进    +    +    -    -
-     *  Vy左移    +    -    -    +
-     *  Vw旋转    +    +    +    +
-     *
-     * 实车复测：上一版对调两列后，前进/左移的实际方向都整体反了
-     * （前进变后退、左移变右移）。因此把 Vx、Vy 两列分别取反，旋转列不动。
-     *
-     * 修正后实车运动方向：+Vx 向前、-Vx 向后、+Vy 向左、-Vy 向右、
-     * +Vw 为正常旋转方向。
-     * 若以后重新插拔/更换任一电机接线，需要同步更新
-     * Chassis_C620_Init 的 ID 映射或此表；只改其中一个会导致部分方向错误。
-     */
-    float spin = 2.0f * Vw * (lx + ly);
-
-    chassis_data->wheel_cal_Speed[0] =  Vx + Vy + spin; // ID1 LF 左前
-    chassis_data->wheel_cal_Speed[1] =  Vx - Vy + spin; // ID2 RF 右前
-    chassis_data->wheel_cal_Speed[2] = -Vx - Vy + spin; // ID3 RB 右后
-    chassis_data->wheel_cal_Speed[3] = -Vx + Vy + spin; // ID4 LB 左后
+    // 麦轮逆运动学解算  轮序: 0=左前(LF) 1=右前(RF) 2=右后(RB) 3=左后(LB)
+    // 轮速 = 前后分量 ± 左右分量 ± 旋转分量*(lx+ly)
+    // 注意：若实测平移或旋转方向相反，需相应取反 Vy / Vw
+    chassis_data->wheel_cal_Speed[0] =  -Vy + Vx + 2*Vw * (lx + ly); // LF
+    chassis_data->wheel_cal_Speed[1] =  -Vy - Vx + 2*Vw * (lx + ly); // RF
+    chassis_data->wheel_cal_Speed[2] =   Vy - Vx + 2*Vw * (lx + ly); // RB
+    chassis_data->wheel_cal_Speed[3] =   Vy + Vx + 2*Vw * (lx + ly); // LB
 
     // 刹车/雷达错误时急停
     if (chassis_data->stop_flag == 1 || chassis_data->ladar_err_flag == 1)

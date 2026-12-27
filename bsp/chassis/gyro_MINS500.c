@@ -39,11 +39,11 @@ void MINS500_Data_Process(uint8_t *pdata, Gyro *gyro)
 		
     }
 
-    // 上电首次有效帧作为累计起点（real_yaw_1 = 0）；之后只累计旋转增量
+    //记录第一次上电的偏航角
     if (gyro->first_flag == 0)
     {
         gyro->last_yaw = gyro->yaw;
-        gyro->real_yaw = 0.0f;
+        gyro->real_yaw = 180.0f / 0.97297f;
         gyro->reset_yaw_cnt ++;
         gyro->first_flag = 1;
     }
